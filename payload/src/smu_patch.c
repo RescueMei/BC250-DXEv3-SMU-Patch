@@ -9,10 +9,16 @@ void smu_patch_main(void)
     unsigned extra;
     unsigned i;
 
-    REG(unsigned short, SMU_METRICS_RELOC + SMU_SPARE_OFF) = SMU_SPARE_MAGIC;
-
-    if (count <= SMU_STOCK_CORES)
+    /* This runs in tick context and only fills the tail block.  Current.Spare
+     * and the extra cores reach the metrics table in smu_spare_entry (entry.S),
+     * right before the transfer: until then the firmware still uses the last
+     * 12 bytes of the table itself. */
+    if (count <= SMU_STOCK_CORES) {
+        REG(unsigned, SMU_TAIL_BASE + SMU_TAIL_FREQ_OFF)  = 0;
+        REG(unsigned, SMU_TAIL_BASE + SMU_TAIL_POWER_OFF) = 0;
+        REG(unsigned, SMU_TAIL_BASE + SMU_TAIL_TEMP_OFF)  = 0;
         return;
+    }
 
     extra = count - SMU_STOCK_CORES;
     if (extra > SMU_MAX_EXTRA_CORES)
@@ -25,8 +31,8 @@ void smu_patch_main(void)
         unsigned f    = (unsigned)(REG(float, src + SMU_SRC_FREQ_OFF)  * sf);
         unsigned p    = (unsigned)(REG(float, src + SMU_SRC_POWER_OFF) * sf);
         unsigned t    = (unsigned)(REG(float, src + SMU_SRC_TEMP_OFF)  * st);
-        REG(unsigned short, SMU_METRICS_RELOC + SMU_RELOC_EXTRA_OFF + i * 2u)      = (unsigned short)f;
-        REG(unsigned short, SMU_METRICS_RELOC + SMU_RELOC_EXTRA_OFF + 4u + i * 2u) = (unsigned short)p;
-        REG(unsigned short, SMU_METRICS_RELOC + SMU_RELOC_EXTRA_OFF + 8u + i * 2u) = (unsigned short)t;
+        REG(unsigned short, SMU_TAIL_BASE + SMU_TAIL_FREQ_OFF  + i * 2u) = (unsigned short)f;
+        REG(unsigned short, SMU_TAIL_BASE + SMU_TAIL_POWER_OFF + i * 2u) = (unsigned short)p;
+        REG(unsigned short, SMU_TAIL_BASE + SMU_TAIL_TEMP_OFF  + i * 2u) = (unsigned short)t;
     }
 }
