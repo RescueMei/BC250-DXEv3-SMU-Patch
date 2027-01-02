@@ -92,8 +92,8 @@ a normal boot.
 
 Also publishes `gMeiMeiDXEv3DriverInfoProtocolGuid` with its name, version, module GUID, config schema, and payload version for the `BC250-DXEv3-Driver-Info` telemetry driver.
 
-Produces no protocol. It consumes `gMeiMeiDXEv3SmuUnlockProtocolGuid` through
-its Depex and re-probes privileged access before patching.
+Produces no functional protocol. It consumes `gMeiMeiDXEv3SmuUnlockProtocolGuid`
+through its Depex and re-probes privileged access before patching.
 
 ## SMU SRAM placement
 
@@ -124,7 +124,22 @@ Output:
 
 ## Validation
 
-2026-11-25, nine-driver stack, configured ceiling 2100 MHz: `DEPLOY_OK` with
-`patch tick 0xC780 = 0x0003AE28`, actual clock 2100 MHz sustained, 82 C peak,
-0 ring timeouts, 0 C2P timeouts, and `pp_dpm_sclk` / `gpu_metrics.current_gfxclk`
-reporting the real clock. See [COMPLIANCE.md](COMPLIANCE.md).
+2027-01-02, nine-driver stack via SMUProbe, configured ceiling 2100 MHz, 8 cores
+with all CUs, governor enabled:
+
+- Individual build `./build_ffs.sh`: passed; nine-driver integrated build
+  `build_all_ffs.sh`: passed.
+- `DEPLOY_OK`; patch tick `0xC780 = 0x0003AE18`; spare hook `0x29CB8 -> 0x3AE20`;
+  clamps at `0x29BE5`/`0x29A0F` hold `movi a13, 6`; relocation literal
+  `0x17F24 = 0x0000CB54` (stock table retained).
+- `MeiMeiDXEv3DriverInfo` count 9, including `SMU-Patch`; TPM 2.0 remains present.
+- `gpu_metrics` reports all 8 core clocks, nonzero average socket power
+  (`37740 mW`), average GFX/UCLK (`350`/`450 MHz`), and core 6/7 average power
+  `2003`/`3304 mW` (not timestamps).
+- No long GPU workload was rerun in this pass; actual GFX clock at idle was
+  `350 MHz` against the configured `2100 MHz` ceiling.
+
+Prior workload validation (2026-11-25, pre-PR #6): `DEPLOY_OK`, actual clock
+2100 MHz sustained, 82 C peak, 0 ring timeouts, 0 C2P timeouts, and
+`pp_dpm_sclk` / `gpu_metrics.current_gfxclk` reporting the real clock. See
+[COMPLIANCE.md](COMPLIANCE.md).
