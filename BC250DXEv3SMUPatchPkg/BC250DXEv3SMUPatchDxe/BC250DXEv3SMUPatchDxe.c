@@ -734,18 +734,18 @@ InstallJump3 (
 
 /**
   Apply the two loop-bound clamps (movi a13, 6) so the stock fills never overrun
-  the 6-wide arrays.  The 8-core emitter runs from a free tick slot
-  (InstallTickHook), not from the metrics fill, so no fill-context hook is
-  installed.
+  the 6-wide arrays, and the late hook that puts cores 6/7 in the table right
+  before it is transferred.  The values are collected from a free tick slot
+  (InstallTickHook); the late hook only copies them and makes no call.
 **/
 //
-// The four hook sites, each written as a 3-byte "j".  The dwords they touch
+// The three hook sites, each a 3-byte instruction.  The dwords they touch
 // (a 3-byte site can straddle two dwords) are saved before any write so a
 // failed install can be rolled back to the pristine bytes.
 //
-STATIC CONST UINT32  mHookSites[4] = {
+STATIC CONST UINT32  mHookSites[3] = {
   SMU_PATCH_CLAMP_CURRENT_ADDR, SMU_PATCH_CLAMP_AVERAGE_ADDR,
-  SMU_PATCH_HOOK_ADDR, SMU_PATCH_SPARE_ADDR
+  SMU_PATCH_SPARE_ADDR
 };
 
 STATIC
@@ -757,8 +757,7 @@ InstallHooks (
   )
 {
   EFI_STATUS  Status;
-  UINT32      Entry = SMU_PATCH_PAYLOAD_BASE + SMU_PATCH_ENTRY_OFFSET;
-  UINT32      Target[4];
+  UINT32      Target[3];
   UINT32      SavedAddr[SMU_PATCH_MAX_HOOK_DWORDS];
   UINT32      SavedVal[SMU_PATCH_MAX_HOOK_DWORDS];
   UINTN       SavedCount;
@@ -771,23 +770,21 @@ InstallHooks (
 
   Target[0] = SMU_PATCH_PAYLOAD_BASE + SMU_PATCH_CLAMP_CURRENT_OFFSET;
   Target[1] = SMU_PATCH_PAYLOAD_BASE + SMU_PATCH_CLAMP_AVERAGE_OFFSET;
-  Target[2] = Entry;
-  Target[3] = SMU_PATCH_PAYLOAD_BASE + SMU_PATCH_SPARE_OFFSET;
+  Target[2] = SMU_PATCH_PAYLOAD_BASE + SMU_PATCH_SPARE_OFFSET;
 
   DEBUG ((DEBUG_INFO,
     "BC250DXEv3SMUPatchDxe: hooks clamp_cur@0x%05X->0x%05X clamp_avg@0x%05X->0x%05X "
-    "entry@0x%05X->0x%05X spare@0x%05X->0x%05X\n",
+    "spare@0x%05X->0x%05X\n",
     SMU_PATCH_CLAMP_CURRENT_ADDR, Target[0],
     SMU_PATCH_CLAMP_AVERAGE_ADDR, Target[1],
-    SMU_PATCH_HOOK_ADDR, Entry,
-    SMU_PATCH_SPARE_ADDR, Target[3]));
+    SMU_PATCH_SPARE_ADDR, Target[2]));
 
   //
   // Snapshot every dword any hook will modify, so a partial install can be
   // reverted to an unpatched (safe) state.
   //
   SavedCount = 0;
-  for (Site = 0; Site < 4; Site++) {
+  for (Site = 0; Site < 3; Site++) {
     for (Index = 0; Index < 3; Index++) {
       DwordAddr = (mHookSites[Site] + (UINT32)Index) & ~3U;
       Found = FALSE;
@@ -814,7 +811,7 @@ InstallHooks (
     }
   }
 
-  for (Site = 0; Site < 2; Site++) {
+  for (Site = 0; Site < 3; Site++) {
     if (Site < 2) {
       //
       // The two loop-bound clamp sites get the direct "movi a13, 6".
@@ -913,7 +910,7 @@ InstallTickHook (
 
 /**
   Apply the metrics patch: read the cache scratch state, inject the compiled
-  payload, install the manual hooks, then relocate the metrics base literal.
+  payload, install the manual hooks, then install the tick handler.
   Every write group is followed by a cache publish, matching the reference
   deployer (deploy_one.py).
 **/
@@ -926,7 +923,6 @@ ApplySmuPatch (
   EFI_STATUS  Status;
   UINT32      Flag;
   UINT32      Mask;
-  UINT32      Verify;
 
   //
   // Save the SMU cache scratch state once, so every publish can restore it.
@@ -962,47 +958,6 @@ ApplySmuPatch (
   if (EFI_ERROR (Status)) {
     return Status;
   }
-
-#ifndef SMU_PATCH_RELOCATE
-  //
-  // 1 enables the metrics-base relocation (fills -> free region that the
-  // payload's spare/extra writes target); 0 disables it (diagnostic only).
-  //
-#define SMU_PATCH_RELOCATE 1
-#endif
-
-#if SMU_PATCH_RELOCATE
-  //
-  // Relocate the metrics base literal so the fills write to the free region the
-  // payload's spare/extra writes target (see payload/src/smu_patch_map.h).
-  //
-  Status = SmuWriteDword (SMU_PATCH_RELOC_LITERAL, SMU_PATCH_METRICS_RELOC);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "BC250DXEv3SMUPatchDxe: metrics relocation write failed: %r\n", Status));
-    return Status;
-  }
-  Status = SmuReadDword (SMU_PATCH_RELOC_LITERAL, DmaBuffer, &Verify);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  if (Verify != SMU_PATCH_METRICS_RELOC) {
-    DEBUG ((DEBUG_ERROR,
-      "BC250DXEv3SMUPatchDxe: metrics relocation verify mismatch: wrote 0x%08X read 0x%08X\n",
-      SMU_PATCH_METRICS_RELOC, Verify));
-    return EFI_DEVICE_ERROR;
-  }
-  Status = SmuCachePublish (SMU_PATCH_RELOC_LITERAL & ~3U,
-                            (SMU_PATCH_RELOC_LITERAL & ~3U) + 4U,
-                            Flag, Mask, DmaBuffer);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  DEBUG ((DEBUG_INFO, "BC250DXEv3SMUPatchDxe: metrics base relocated to 0x%05X\n",
-    SMU_PATCH_METRICS_RELOC));
-#else
-  DEBUG ((DEBUG_WARN, "BC250DXEv3SMUPatchDxe: metrics relocation DISABLED (diagnostic)\n"));
-#endif
 
   return EFI_SUCCESS;
 }
