@@ -30,15 +30,16 @@
 #define BC250_SMU_PATCH_MAP_H
 
 #define SMU_METRICS_BASE      0x0000CB54u
-/* Relocation: the Current/Average fills load their base from the single literal
- * at image 0x17F24; the deploy patches it to this free region and extends the
- * Current fill's transfer size, so the extra cores live at RELOC+0xF4 and are
- * carried by the transfer with no late hook. */
-#define SMU_METRICS_RELOC     0x0003B500u
-#define SMU_RELOC_SPARE_OFF   0x0072u
-#define SMU_RELOC_EXTRA_OFF   0x00E8u  /* trailing SampleStart bytes, within 0xF4 */
+/* Cores 6/7 as the driver receives them: over SampleStartTime, SampleStopTime
+ * and Accnt, the last 12 bytes of the 0xF4-byte transfer.  Those fields are live
+ * in the firmware, so only smu_spare_entry may write here. */
+#define SMU_EXTRA_OFF         0x00E8u
 #define SMU_SPARE_OFF         0x0072u
 #define SMU_SPARE_MAGIC       0x67u
+/* Average.Spare.  0: cores 6/7 were written too early, so their power and the
+ * Average table are not usable.  1: both are valid. */
+#define SMU_AVG_SPARE_OFF     0x00E6u
+#define SMU_EXTRA_VERSION     1
 #define SMU_STOCK_CORES       6u
 #define SMU_MAX_EXTRA_CORES   2u
 
@@ -58,7 +59,7 @@
 #define SMU_TAIL_COUNT_OFF    0x0006u       /* u16 */
 #define SMU_TAIL_FLAGS_OFF    0x0008u       /* u16 */
 #define SMU_TAIL_FREQ_OFF     0x000Cu       /* u16 x2, MHz */
-#define SMU_TAIL_POWER_OFF    0x0010u       /* u16 x2, 100mW */
+#define SMU_TAIL_POWER_OFF    0x0010u       /* u16 x2, mW */
 #define SMU_TAIL_TEMP_OFF     0x0014u       /* u16 x2, centi-C */
 #define SMU_TAIL_RESID_OFF    0x0018u       /* u16 x2 */
 

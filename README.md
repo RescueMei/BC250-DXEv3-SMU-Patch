@@ -40,26 +40,25 @@ the GPU clock.
 
 ### Fix
 
-The driver keeps the stock struct unchanged for cores 0-5, stamps a magic value
-in `Spare`, and emits cores 6/7 into an expanded block immediately after it.
-Four hooks do the work:
+The driver keeps the stock struct and its size (`0xF4`) unchanged. Cores 0-5 stay
+where they are, `Current.Spare` gets a magic value, and cores 6/7 take the place
+of the last three fields, which the amdgpu driver does not use. Three hooks and
+one tick handler do the work:
 
 ```
-0x29A0F  j smu_clamp_average    cap the Average fill at 6 (resume 0x29A12)
-0x29BE5  j smu_clamp_current    cap the Current fill at 6 (resume 0x29BE8)
-0x29A1D  j smu_patch_entry      emit the tail (replaces "l32r a7, 0xCA54")
-0x29CB8  j smu_spare_entry      stamp Current.Spare after the Current fill
+0x29A0F  movi a13, 6            cap the Average fill at 6
+0x29BE5  movi a13, 6            cap the Current fill at 6
+0x29CB8  j smu_spare_entry      add cores 6/7 and the magic value
+0xC780   smu_patch_entry        tick handler: collect cores 6/7 at 0x3B480
 ```
 
-The compiled payload (`0x3AE00`, entry offset `0x28` -> `0x3AE28`):
-
-1. writes `Current.Spare = 0x67` (`Current + 0x72`);
-2. mirrors the stock per-core offsets at `+0x74`:
-   `CoreFrequency2[2]`, `CorePower2[2]`, `CoreTemperature2[2]`,
-   `C0Residency2[2]`.
-
-The metrics base literal at `0x17F24` is relocated to `0x3B500`, so the extra
-cores land in free SRAM rather than in unrelated firmware fields.
+`SampleStartTime`, `SampleStopTime` and `Accnt` are live in the firmware: it
+writes the stop time at the start of every transfer and uses `Accnt` as the
+sample count of the Average table. Writing cores 6/7 there from the tick handler
+loses their power and freezes the averages at 0. So the tick handler only fills
+a block in free SRAM, and `smu_spare_entry` copies that into the table as the
+last step before the transfer. The firmware clears these fields right after the
+transfer, so its own bookkeeping is not affected.
 
 ### Metrics layout
 
@@ -71,8 +70,14 @@ SmuMetricsTable_t (0x74):   Current @ 0xCB54,   Average @ 0xCBC8
   0x72 Spare
 ```
 
-`Current.Spare` = `0xCBC6`; the expanded cores follow it at
-`0xCBC8 / 0xCBD4 / 0xCBEC / 0xCC00`.
+The transferred copy, when `Current.Spare` (`+0x72`) is `0x67`:
+
+```
+  0xE6 Average.Spare       u16, 1 = power and averages valid (0 in older builds)
+  0xE8 CoreFrequency2[2]   u16, MHz              (stock: SampleStartTime)
+  0xEC CorePower2[2]       u16, mW               (stock: SampleStopTime)
+  0xF0 CoreTemperature2[2] u16, centi-Celsius    (stock: Accnt)
+```
 
 ## Configuration
 
@@ -101,8 +106,8 @@ cache-maintenance registers come from the same map. See
 
 ## Verification
 
-Every injected dword, every hooked byte, the tick-slot entry, and the metrics
-relocation literal are read back and compared. The payload region is verified
+Every injected dword, every hooked byte, and the tick-slot entry are read back
+and compared. The payload region is verified
 all-zero before injection.
 
 ## Build

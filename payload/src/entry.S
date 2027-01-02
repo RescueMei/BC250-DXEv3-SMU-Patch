@@ -1,20 +1,13 @@
 /*
  * Entry glue for the SMU metrics patch.
  *
- * The DXE driver patches the branch at SMU 0x29A1D ("l32r a7, 0xCA54") with a
- * jump to smu_patch_entry.  The fill's live a0-a7 are saved to the scratch
- * block, a private stack is installed, the C smu_patch_main() runs, a0-a6 are
- * restored, a7 is reloaded with the value the displaced instruction would have
- * set, and control resumes at 0x29A20.
- *
- * Manual (non-compilable) hooks, applied by the DXE driver:
- *   0x29A10  A0 06   ->  movi a13, 6      (cap the stock per-core loop at 6)
- *   0x29A1D  j 0x3D000   (jump to smu_patch_entry; 3-byte encoding derived
- *                         from the payload link base)
- * The second edit's encoding depends on the payload link base and is verified
- * by payload/build.sh (see SmuPatchMeta.h).
+ *   smu_patch_entry   SMU tick handler (slot 0xC780): collects cores 6/7 into
+ *                     the tail block.
+ *   smu_spare_entry   hook at 0x29CB8: puts them in the metrics table right
+ *                     before it is transferred.
  */
 #include "smu_patch_layout.h"
+#include "smu_patch_map.h"
 
     .section .literal, "a"
     .align 4
@@ -53,45 +46,41 @@ smu_extra_entry:
 .Lextra_src:  .word 0x0003B480
 .Lextra_desc: .word 0x0000CA38
 
-/* Late hook (installed at the Current fill's last store, 0x29CCD): stamp
- * Current.Spare with the magic AFTER the Current fill has run, so the driver's
- * patched-SMU gate sees it.  Resumes at 0x29CD0. */
+/*
+ * Late hook, installed at 0x29CB8 ("s8i a13, a1, 12") in the Current fill, just
+ * before the call that transfers the table.  a2 is the table base.
+ *
+ * Copies the extra cores from the tail block over SampleStartTime,
+ * SampleStopTime and Accnt.  This has to be the last write before the transfer:
+ * the firmware writes SampleStopTime at the start of this function and uses
+ * Accnt as the sample count of the Average table.  It clears the Average table
+ * and all three fields again right after the transfer (0x29804), so its own
+ * bookkeeping never sees these values.
+ *
+ * Runs inside the fill, so it must not make a call and must not move a1: the
+ * register window save area sits below a1.  Only a8 and a9 are used; both are
+ * dead here because a call8 follows.
+ */
     .section .text.smu_spare_entry, "ax"
     .literal_position
     .global smu_spare_entry
     .type   smu_spare_entry, @function
     .align  4
 smu_spare_entry:
-    addi    a1, a1, -32
-    s32i    a8,  a1, 0
-    s32i    a9,  a1, 4
-    s32i    a10, a1, 8
-    s32i    a11, a1, 12
-    s32i    a12, a1, 16
-    movi    a8, 0x67
-    l32r    a9, .Lreloc_spare
-    s16i    a8, a9, 0
-    l32r    a9, .Ltail_addr
-    l32r    a10, .Lreloc_extra
-    l32i    a8, a9, 0x0C
-    s32i    a8, a10, 0
-    l32i    a8, a9, 0x10
-    s32i    a8, a10, 4
-    l32i    a8, a9, 0x14
-    s32i    a8, a10, 8
-    l32i    a12, a1, 16
-    l32i    a11, a1, 12
-    l32i    a10, a1, 8
-    l32i    a9,  a1, 4
-    l32i    a8,  a1, 0
-    addi    a1, a1, 32
-    s8i     a13, a1, 12
+    l32r    a8, .Ltail_addr
+    l32i    a9, a8, SMU_TAIL_FREQ_OFF
+    s32i    a9, a2, SMU_EXTRA_OFF
+    l32i    a9, a8, SMU_TAIL_POWER_OFF
+    s32i    a9, a2, SMU_EXTRA_OFF + 4
+    l32i    a9, a8, SMU_TAIL_TEMP_OFF
+    s32i    a9, a2, SMU_EXTRA_OFF + 8
+    movi    a9, SMU_SPARE_MAGIC
+    s16i    a9, a2, SMU_SPARE_OFF
+    movi    a9, SMU_EXTRA_VERSION
+    s16i    a9, a2, SMU_AVG_SPARE_OFF
+    s8i     a13, a1, 12                /* displaced instruction */
     j       0x29CBB
     .size   smu_spare_entry, . - smu_spare_entry
     .section .literal, "a"
     .align  4
-.Lspare_addr:  .word 0x0000CBC6
-.Ltail_addr:   .word 0x0003B480
-.Lcontig_addr: .word 0x0000CC3C
-.Lreloc_spare: .word 0x0003B572
-.Lreloc_extra: .word 0x0003B5E8
+.Ltail_addr:   .word SMU_TAIL_BASE

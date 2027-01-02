@@ -100,14 +100,11 @@ typedef struct {
 //
 //   0x29BE5  j smu_clamp_current   (Current fill FUN_00029aec, resume 0x29BE8)
 //   0x29A0F  j smu_clamp_average   (Average fill FUN_00029848, resume 0x29A12)
-//   0x29A1D  j smu_patch_entry     (emit tail; replaces "l32r a7, 0xCA54")
-//
-//
-//   0x29CB8  j smu_spare_entry     (stamp Current.Spare after the Current fill)
+//   0x29CB8  j smu_spare_entry     (add cores 6/7 and Current.Spare right before
+//                                   the transfer; replaces "s8i a13, a1, 12")
 //
 #define SMU_PATCH_CLAMP_CURRENT_ADDR 0x00029BE5U
 #define SMU_PATCH_CLAMP_AVERAGE_ADDR 0x00029A0FU
-#define SMU_PATCH_HOOK_ADDR          0x00029A1DU
 #define SMU_PATCH_SPARE_ADDR         0x00029CB8U
 
 //
@@ -115,14 +112,6 @@ typedef struct {
 //
 #define SMU_PATCH_TICK_SLOT_ADDR     0x0000C780U
 #define SMU_PATCH_TICK_SLOT_NOOP     0x0001B220U
-
-//
-// Metrics relocation.  The Current/Average fills load their base from the single
-// literal at image 0x17F24; the deploy patches it to the free metrics region so
-// the extra cores land where the driver reads them (see payload/src/smu_patch_map.h).
-//
-#define SMU_PATCH_RELOC_LITERAL      0x00017F24U
-#define SMU_PATCH_METRICS_RELOC      0x0003B500U
 
 //
 // SMU cache-maintenance registers/helpers (see the firmware map).  Writes into
@@ -137,9 +126,9 @@ typedef struct {
 #define SMU_PATCH_CACHE_MARKER       0x0EU
 
 //
-// Max distinct dwords the four 3-byte hook sites can touch (a site may straddle
+// Max distinct dwords the three 3-byte hook sites can touch (a site may straddle
 // two dwords); bounds the rollback snapshot in InstallHooks().
 //
-#define SMU_PATCH_MAX_HOOK_DWORDS    12U
+#define SMU_PATCH_MAX_HOOK_DWORDS    9U
 
 #endif
